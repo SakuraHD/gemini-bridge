@@ -150,6 +150,56 @@ func findAll(_ el: AXUIElement, depth: Int = 0, maxDepth: Int = 18, skipSidebar:
     return out
 }
 
+// MARK: - Frontmost Focus Guard (auto-restore if macOS menu/popover activates Gemini.app)
+
+func currentFrontmostPID() -> pid_t? {
+    let sysWide = AXUIElementCreateSystemWide()
+    var focusedApp: CFTypeRef?
+    if AXUIElementCopyAttributeValue(sysWide, kAXFocusedApplicationAttribute as CFString, &focusedApp) == .success,
+       let appObj = focusedApp {
+        var pid: pid_t = 0
+        if AXUIElementGetPid(appObj as! AXUIElement, &pid) == .success, pid > 0 {
+            return pid
+        }
+    }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier
+}
+
+final class FocusGuard {
+    let previousPID: pid_t?
+    let geminiPID: pid_t
+
+    init(geminiPID: pid_t) {
+        self.geminiPID = geminiPID
+        if let pid = currentFrontmostPID(), pid != geminiPID {
+            self.previousPID = pid
+        } else {
+            self.previousPID = nil
+        }
+    }
+
+    func restoreIfNeeded() {
+        guard let prevPID = previousPID else { return }
+        guard let prevApp = NSRunningApplication(processIdentifier: prevPID), !prevApp.isTerminated else { return }
+        // Only intervene when Gemini.app actually stole frontmost focus
+        for attempt in 0..<2 {
+            if currentFrontmostPID() != geminiPID {
+                return
+            }
+            let prevEl = AXUIElementCreateApplication(prevPID)
+            _ = AXUIElementSetAttributeValue(prevEl, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            if #available(macOS 14.0, *) {
+                _ = prevApp.activate()
+            } else {
+                _ = prevApp.activate(options: [.activateIgnoringOtherApps])
+            }
+            if attempt == 0 {
+                usleep(60_000)
+            }
+        }
+    }
+}
+
 // MARK: - Gemini Window Controller
 
 final class GeminiBridge {
@@ -308,6 +358,8 @@ final class GeminiBridge {
         if curDesc.localizedCaseInsensitiveContains(desired) {
             return curDesc
         }
+        let focusGuard = FocusGuard(geminiPID: app.processIdentifier)
+        defer { focusGuard.restoreIfNeeded() }
         _ = axPress(mBtn)
         var popover: AXUIElement?
         for _ in 0..<15 {
@@ -380,6 +432,9 @@ final class GeminiBridge {
             }
             throw BridgeError.uiNotFound("未找到「文件夹」选择按钮（已有对话可能不支持中途更换文件夹）")
         }
+
+        let focusGuard = FocusGuard(geminiPID: app.processIdentifier)
+        defer { focusGuard.restoreIfNeeded() }
 
         // Open modal NSMenu asynchronously so we don't block 6s on AXPress timeout
         DispatchQueue.global().async {
@@ -690,6 +745,8 @@ final class GeminiBridge {
 
     func send(message: String, task: String?, isNew: Bool, folder: String?, model: String) throws -> [String: Any] {
         let t0 = Date()
+        let focusGuard = FocusGuard(geminiPID: app.processIdentifier)
+        defer { focusGuard.restoreIfNeeded() }
         let win = try mainWindow()
         dismissOverlays(win)
 
@@ -780,9 +837,11 @@ final class GeminiBridge {
                     "dangerReason": perm.dangerReason
                 ]
             } else {
+                let focusGuard = FocusGuard(geminiPID: app.processIdentifier)
                 _ = axPress(perm.allowButton)
                 autoAllowed.append("\(perm.allowLabel): \(perm.contextText.prefix(120))")
                 usleep(300_000)
+                focusGuard.restoreIfNeeded()
             }
         }
 
@@ -825,6 +884,8 @@ final class GeminiBridge {
     }
 
     func choose(task: String?, picks: [String], skip: Bool, submit: Bool) throws -> [String: Any] {
+        let focusGuard = FocusGuard(geminiPID: app.processIdentifier)
+        defer { focusGuard.restoreIfNeeded() }
         let win = try mainWindow()
         dismissOverlays(win)
         if let t = task, !t.isEmpty {

@@ -2,7 +2,7 @@
 
 > 跨平台（**macOS & Windows**）全局 `/gemini` AI Skill 与桥接工具——让 Claude Code / Codex / Antigravity / Cursor 等编程 Agent 在需要生图、多格动画表、UI 美术素材、Live2D 动效、短视频或独立调研时，直接外包给 Gemini 完成并拿回本地成品继续写代码，大幅节省编程 Agent 额度。
 
-- **macOS**：原生辅助功能（`AXUIElement`）静默驱动桌面版 **Gemini.app**——零鼠标抢占、不切前台窗口、自带互斥锁。
+- **macOS**：原生辅助功能（`AXUIElement`）静默驱动桌面版 **Gemini.app**——零鼠标抢占、不切前台窗口（即使触发原生菜单也自动还原原前台焦点）、自带互斥锁。
 - **Windows / PC**：支持 **网页版 Gemini 复用订阅（Playwright 持久化登录态）** 与 **Google AI Studio API 直连** 两种模式，独立虚拟环境一键装好。
 
 ---
@@ -106,7 +106,7 @@ Remove-Item -Recurse -Force "$env:USERPROFILE\.agents\skills\gemini","$env:USERP
 ```bash
 ~/.local/bin/gemini-bridge status
 ~/.local/bin/gemini-bridge list --limit 15
-~/.local/bin/gemini-bridge ask --new --model Neon --folder "<目录名>" --message-file /tmp/prompt.txt --wait 360
+~/.local/bin/gemini-bridge ask --new --model Neon --message-file /tmp/prompt.txt --wait 360
 ~/.local/bin/gemini-bridge ask --task "<任务标题>" --message "继续调整细节" --wait 360
 ~/.local/bin/gemini-bridge poll --task "<任务标题>" --min-turns 1 --wait 240 --interval 3
 ~/.local/bin/gemini-bridge choose --task "<任务标题>" --answers "1,3;2"

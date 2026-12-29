@@ -26,7 +26,7 @@ description: >-
 1. **单次阻塞等待，严禁短间隔轮询**：生成大图、多格动画表或视频时，直接用 `--wait 360`（最长等待 6 分钟，**画完会立刻返回，不会硬等**）。禁止隔几秒反复调用工具查询“好了没”。
 2. **同画风/共享参考图合并一次发**：共享同一套参考图和画风的多张素材（如动画表 A+B、同套按钮/装饰），合并在**同一次** Gemini 任务中连续生成并分别保存，省去重复冷启动和重读参考图。
 3. **分级验收素材**：查看生成的图片或视频时，中间抽查默认用低/中分辨率（如 `low` / `medium`）；仅最终总览或抠图边缘精检时才用 `high`。
-4. **无需界面上传参考图**：`Gemini.app`（Neon）可直接读取本机文件并写盘。在提示词里直接写明**参考图的本机绝对路径**与**成品保存的本机绝对路径**即可。
+4. **无需界面上传参考图，默认不传 `--folder`**：`Gemini.app`（Neon）可直接按**本机绝对路径**读写文件。在提示词里直接写明参考图与成品保存的绝对路径即可；**不要默认传 `--folder`**（传 `--folder` 会弹 macOS 原生菜单触发窗口置顶；不传则全程静默在后台运行）。
 
 ## 标准执行流程
 
@@ -46,14 +46,13 @@ command -v gemini-bridge >/dev/null 2>&1 && GEMINI_BRIDGE="gemini-bridge"
 "$GEMINI_BRIDGE" ask \
   --new \
   --model Neon \
-  --folder "<目录名，可选>" \
   --message-file /tmp/gemini-prompt.txt \
   --wait 360
 ```
 
 - 短提示词可直接用 `--message "<文本>"` 替代 `--message-file`。
 - 要在同一画风上下文里继续追画/改稿，用 `--task "<taskTitle>"` 替代 `--new`。
-- 若不需要绑定特定项目目录，省略 `--folder`。
+- 默认**不传 `--folder`**（靠提示词里的绝对路径读写即可，避免 macOS 菜单弹窗置顶）；仅在确需绑定项目目录时再加 `--folder "<目录名>"`（工具内置前台焦点自动还原兜底）。
 
 ### 3. 处理常见返回状态
 
@@ -83,7 +82,7 @@ command -v gemini-bridge >/dev/null 2>&1 && GEMINI_BRIDGE="gemini-bridge"
 |---|---|
 | 查看 Gemini.app 状态 | `~/.local/bin/gemini-bridge status` |
 | 查看最近任务列表 | `~/.local/bin/gemini-bridge list --limit 15` |
-| 新建任务并阻塞等待 | `~/.local/bin/gemini-bridge ask --new --model Neon --folder "<目录>" --message-file <文件> --wait 360` |
+| 新建任务并阻塞等待 | `~/.local/bin/gemini-bridge ask --new --model Neon --message-file <文件> --wait 360` |
 | 续接任务并阻塞等待 | `~/.local/bin/gemini-bridge ask --task "<标题>" --message "<文本>" --wait 360` |
 | 仅发送不等待 | `~/.local/bin/gemini-bridge send --new --model Neon --message "<文本>"` |
 | 超时后续等 | `~/.local/bin/gemini-bridge poll --task "<标题>" --min-turns <N> --wait 240 --interval 3` |
