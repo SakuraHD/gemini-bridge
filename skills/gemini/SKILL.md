@@ -8,10 +8,12 @@ description: >-
 
 通过本机 macOS 原生辅助功能桥接工具 `gemini-bridge`（默认安装路径 `~/.local/bin/gemini-bridge`）静默驱动桌面版 `Gemini.app`（走 Gemini.app 订阅配额，不移动鼠标、不抢前台窗口、自带互斥锁 `/tmp/gemini-bridge.lock`），完成后拿回本地成品并无缝继续当前开发工作。
 
-> **前置检查**：如果命令 `$HOME/.local/bin/gemini-bridge`（或 `PATH` 中的 `gemini-bridge`）不存在，说明只装了 `SKILL.md` 还没编译本地二进制，请先执行仓库的一键安装脚本（仅限 macOS）：
-> ```bash
-> curl -fsSL https://raw.githubusercontent.com/SakuraHD/gemini-bridge/main/install.sh | bash
-> ```
+> **前置检查**：
+> - **macOS**：如果命令 `$HOME/.local/bin/gemini-bridge`（或 `PATH` 中的 `gemini-bridge`）不存在，请先执行一键安装脚本：
+>   ```bash
+>   curl -fsSL https://raw.githubusercontent.com/SakuraHD/gemini-bridge/main/install.sh | bash
+>   ```
+> - **Windows（PC）**：本文件为 macOS 桌面版 `Gemini.app` 专用技能；如果你在 Windows 上，请直接运行仓库根目录的 `install.ps1`（`irm https://raw.githubusercontent.com/SakuraHD/gemini-bridge/main/install.ps1 | iex`），它会自动为你安装 Windows 专属的 Playwright/API 桥接工具与 `windows/SKILL.md`。
 
 ## 适用分工
 
