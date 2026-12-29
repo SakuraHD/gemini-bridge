@@ -108,7 +108,7 @@ Remove-Item -Recurse -Force "$env:USERPROFILE\.agents\skills\gemini","$env:USERP
 ~/.local/bin/gemini-bridge list --limit 15
 ~/.local/bin/gemini-bridge ask --new --model Neon --message-file /tmp/prompt.txt --wait 360
 ~/.local/bin/gemini-bridge ask --task "<任务标题>" --message "继续调整细节" --wait 360
-~/.local/bin/gemini-bridge poll --task "<任务标题>" --min-turns 1 --wait 240 --interval 3
+~/.local/bin/gemini-bridge poll --task "<任务标题>" --min-turns 2 --wait 240 --interval 3
 ~/.local/bin/gemini-bridge choose --task "<任务标题>" --answers "1,3;2"
 ```
 

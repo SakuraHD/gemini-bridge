@@ -20,10 +20,24 @@ final class DirLock {
                 acquired = true
                 return
             } catch {
-                // Check if stale
+                // Check if owner process is already dead (avoid 90s wait after crash/SIGKILL)
+                var isStale = false
                 if let attrs = try? fm.attributesOfItem(atPath: lockPath),
-                   let mod = attrs[.modificationDate] as? Date,
-                   Date().timeIntervalSince(mod) > staleSeconds {
+                   let mod = attrs[.modificationDate] as? Date {
+                    let age = Date().timeIntervalSince(mod)
+                    if age > staleSeconds {
+                        isStale = true
+                    } else if age > 1.0,
+                              let ownerText = try? String(contentsOfFile: lockPath + "/owner", encoding: .utf8),
+                              let firstLine = ownerText.split(separator: "\n").first,
+                              let pid = pid_t(firstLine.trimmingCharacters(in: .whitespacesAndNewlines)),
+                              pid > 0 {
+                        if kill(pid, 0) != 0 && errno == ESRCH {
+                            isStale = true
+                        }
+                    }
+                }
+                if isStale {
                     try? fm.removeItem(atPath: lockPath)
                     continue
                 }
@@ -283,7 +297,7 @@ final class GeminiBridge {
 
     func switchToTask(_ win: AXUIElement, query: String) throws -> String {
         let cur = currentTaskTitle(win)
-        if cur == query || (!query.isEmpty && cur.contains(query)) {
+        if !query.isEmpty && (cur.localizedCaseInsensitiveCompare(query) == .orderedSame || cur.localizedCaseInsensitiveContains(query)) {
             return cur
         }
         ensureSidebarVisible(win)
@@ -303,7 +317,8 @@ final class GeminiBridge {
         }
         for _ in 0..<20 {
             usleep(100_000)
-            if currentTaskTitle(win) == targetTitle {
+            let nowTitle = currentTaskTitle(win)
+            if nowTitle == targetTitle || (!query.isEmpty && nowTitle.localizedCaseInsensitiveContains(query)) {
                 break
             }
         }
@@ -320,7 +335,9 @@ final class GeminiBridge {
             return
         }
         guard let newBtn = findFirst(win, maxDepth: 8, skipSidebar: true, skipMessageTable: true, {
-            axStr($0, kAXRoleAttribute) == "AXButton" && axStr($0, kAXDescriptionAttribute) == "发起新对话"
+            guard axStr($0, kAXRoleAttribute) == "AXButton" else { return false }
+            let d = axStr($0, kAXDescriptionAttribute)
+            return d == "发起新对话" || d.localizedCaseInsensitiveContains("new chat")
         }) else {
             throw BridgeError.uiNotFound("未找到「发起新对话」按钮")
         }
@@ -391,9 +408,11 @@ final class GeminiBridge {
     }
 
     func currentFolder(_ win: AXUIElement) -> String? {
-        // When a folder is attached, there is a "移除" button right next to the folder pill button
+        // When a folder is attached, there is a "移除" / "Remove" button right next to the folder pill button
         if let rmBtn = findFirst(win, maxDepth: 14, skipSidebar: true, {
-            axStr($0, kAXRoleAttribute) == "AXButton" && axStr($0, kAXDescriptionAttribute) == "移除"
+            guard axStr($0, kAXRoleAttribute) == "AXButton" else { return false }
+            let d = axStr($0, kAXDescriptionAttribute)
+            return d == "移除" || d.localizedCaseInsensitiveCompare("Remove") == .orderedSame
         }) {
             var parentRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(rmBtn, kAXParentAttribute as CFString, &parentRef) == .success,
@@ -403,7 +422,7 @@ final class GeminiBridge {
                     let next = siblings[idx + 1]
                     if axStr(next, kAXRoleAttribute) == "AXButton" {
                         let d = axStr(next, kAXDescriptionAttribute)
-                        if !d.isEmpty && d != "共享屏幕" && d != "附加" {
+                        if !d.isEmpty && d != "共享屏幕" && d != "附加" && d != "Share screen" && d != "Attach" {
                             return d
                         }
                     }
@@ -420,11 +439,15 @@ final class GeminiBridge {
             return cur
         }
         guard let fBtn = findFirst(win, maxDepth: 14, skipSidebar: true, {
-            axStr($0, kAXRoleAttribute) == "AXButton" && axStr($0, kAXDescriptionAttribute) == "文件夹"
+            guard axStr($0, kAXRoleAttribute) == "AXButton" else { return false }
+            let d = axStr($0, kAXDescriptionAttribute)
+            return d == "文件夹" || d.localizedCaseInsensitiveCompare("Folder") == .orderedSame || d.localizedCaseInsensitiveCompare("Folders") == .orderedSame
         }) else {
             // If a different folder is already attached, check if we can click it or remove it first
             if let rmBtn = findFirst(win, maxDepth: 14, skipSidebar: true, {
-                axStr($0, kAXRoleAttribute) == "AXButton" && axStr($0, kAXDescriptionAttribute) == "移除"
+                guard axStr($0, kAXRoleAttribute) == "AXButton" else { return false }
+                let d = axStr($0, kAXDescriptionAttribute)
+                return d == "移除" || d.localizedCaseInsensitiveCompare("Remove") == .orderedSame
             }) {
                 _ = axPress(rmBtn)
                 usleep(250_000)
@@ -818,10 +841,15 @@ final class GeminiBridge {
     func pollOnce(task: String?, minTurns: Int, autoAllowSafe: Bool) throws -> [String: Any] {
         let win = try mainWindow()
         dismissOverlays(win)
-        if let t = task, !t.isEmpty, t != "新对话" {
+        if let t = task, !t.isEmpty, t != "新对话", t.localizedCaseInsensitiveCompare("New chat") != .orderedSame {
             let cur = currentTaskTitle(win)
-            if cur != t && !cur.contains(t) {
-                _ = try? switchToTask(win, query: t)
+            let matchesCurrent = !cur.isEmpty && (
+                cur.localizedCaseInsensitiveCompare(t) == .orderedSame ||
+                cur.localizedCaseInsensitiveContains(t) ||
+                t.localizedCaseInsensitiveContains(cur)
+            )
+            if !matchesCurrent {
+                _ = try switchToTask(win, query: t)
             }
         }
 
@@ -862,7 +890,7 @@ final class GeminiBridge {
         let lastTurnIsAssistant = (turns.last?.role == "assistant")
 
         let isDone = !generating &&
-            turns.count > minTurns &&
+            turns.count >= minTurns &&
             lastTurnIsAssistant &&
             (lastAssistant?.hasCopyButton == true || !(lastAssistant?.text.isEmpty ?? true))
 
@@ -874,6 +902,7 @@ final class GeminiBridge {
             "model": currentModel(win),
             "folder": currentFolder(win) ?? "",
             "turnCount": turns.count,
+            "minTurns": minTurns,
             "lastUser": lastUser?.text ?? "",
             "reply": lastAssistant?.text ?? "",
             "replySummary": lastAssistant?.summary ?? "",
@@ -1077,7 +1106,8 @@ do {
         let sendElapsedMs = sendRes["elapsedMs"] as? Int ?? 0
         let turnsBefore = sendRes["turnsBefore"] as? Int ?? 0
         var trackTitle = (sendRes["taskTitle"] as? String) ?? task
-        let minTurns = turnsBefore + 1
+        // Each Q&A adds 1 user turn + 1 assistant turn (= +2 turns)
+        let minTurns = turnsBefore + 2
 
         // 2. Poll until done / popup / timeout (lock held only during brief check)
         let deadline = Date().addingTimeInterval(TimeInterval(waitSec))
@@ -1094,11 +1124,12 @@ do {
                 lock.release()
                 throw error
             }
-            if let updatedTitle = res["taskTitle"] as? String, !updatedTitle.isEmpty, updatedTitle != "新对话" {
+            if let updatedTitle = res["taskTitle"] as? String, !updatedTitle.isEmpty, updatedTitle != "新对话", updatedTitle.localizedCaseInsensitiveCompare("New chat") != .orderedSame {
                 trackTitle = updatedTitle
             }
             res["sendElapsedMs"] = sendElapsedMs
             res["route"] = sendRes["route"] ?? (isNew ? "new" : "existing")
+            res["expectedMinTurns"] = minTurns
             let status = res["status"] as? String ?? "running"
             if status != "running" || waitSec <= 0 || Date() >= deadline {
                 printJSON(res)
@@ -1131,7 +1162,7 @@ do {
         let task = argVal("--task")
         let minTurns = Int(argVal("--min-turns") ?? "0") ?? 0
         let waitSec = Int(argVal("--wait") ?? "0") ?? 0
-        let intervalSec = max(2, Int(argVal("--interval") ?? "5") ?? 5)
+        let intervalSec = max(2, Int(argVal("--interval") ?? "3") ?? 3)
         let autoAllow = !hasFlag("--no-auto-allow")
         let deadline = Date().addingTimeInterval(TimeInterval(waitSec))
 

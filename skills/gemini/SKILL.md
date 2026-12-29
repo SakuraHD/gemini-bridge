@@ -57,15 +57,15 @@ command -v gemini-bridge >/dev/null 2>&1 && GEMINI_BRIDGE="gemini-bridge"
 ### 3. 处理常见返回状态
 
 - **`ok: true` 且已完成**：直接核对输出文件并进入第 4 步。
-- **`status: "running"`（超 360 秒仍在生成）**：用 `poll` 单次长等续接，不要高频短轮询：
+- **`status: "running"`（超 360 秒仍在生成）**：用 `poll` 单次长等续接，不要高频短轮询（`--min-turns <N>` 表示至少达到 N 条消息轮次，新建一问一答为 2，可直接传入 `ask` 返回的 `expectedMinTurns`，或省略默认 0）：
   ```bash
-  "$HOME/.local/bin/gemini-bridge" poll --task "<taskTitle>" --min-turns <N> --wait 240 --interval 3
+  "$GEMINI_BRIDGE" poll --task "<taskTitle>" --min-turns <N> --wait 240 --interval 3
   ```
 - **遇到澄清选择题（`hasClarification: true` / `clarification`）**：
   ```bash
-  "$HOME/.local/bin/gemini-bridge" choose --task "<taskTitle>" --answers "1,3;2"
+  "$GEMINI_BRIDGE" choose --task "<taskTitle>" --answers "1,3;2"
   # 或直接跳过让它按默认执行：
-  "$HOME/.local/bin/gemini-bridge" choose --task "<taskTitle>" --skip
+  "$GEMINI_BRIDGE" choose --task "<taskTitle>" --skip
   ```
 - **遇到 `permission_blocked`**（涉及删除、合并发布、外发、花钱等高风险确认）：立即暂停并向用户说明，待用户确认后再处理。
 - **提示辅助功能未授权**：提醒用户在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许当前终端或 AI 客户端即可。

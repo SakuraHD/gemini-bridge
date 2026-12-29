@@ -159,6 +159,7 @@ def download_images_in_page(page, img_urls: list[str], out_dir: Path) -> list[st
             b64_and_mime = page.evaluate(
                 """async (u) => {
                   const r = await fetch(u);
+                  if (!r.ok) throw new Error('HTTP ' + r.status);
                   const blob = await r.blob();
                   return await new Promise((resolve, reject) => {
                     const reader = new FileReader();
@@ -386,11 +387,13 @@ def cmd_ask(args):
             new_imgs = [u for u in last_imgs if u not in set(before_imgs)]
             saved_files = download_images_in_page(page, new_imgs, out_dir) if new_imgs else []
 
+            still_gen = is_generating(page)
+            status = "completed" if (started and not still_gen) else ("running" if still_gen else "timeout")
             emit(
                 {
                     "ok": True,
                     "mode": "web",
-                    "status": "completed" if not is_generating(page) else "running",
+                    "status": status,
                     "uploadedImages": uploaded,
                     "savedFiles": saved_files,
                     "outDir": str(out_dir),
