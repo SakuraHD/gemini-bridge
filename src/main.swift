@@ -195,21 +195,41 @@ final class FocusGuard {
     func restoreIfNeeded() {
         guard let prevPID = previousPID else { return }
         guard let prevApp = NSRunningApplication(processIdentifier: prevPID), !prevApp.isTerminated else { return }
-        // Only intervene when Gemini.app actually stole frontmost focus
-        for attempt in 0..<2 {
+        // Wait briefly in case macOS NSMenu/popover dismissal activates Gemini.app with slight delay,
+        // and fall back to LaunchServices openApplication on macOS 14/15 where cooperative activate()
+        // from a background CLI process can be ignored by WindowServer.
+        for attempt in 0..<5 {
             if currentFrontmostPID() != geminiPID {
-                return
+                if attempt == 0 {
+                    usleep(80_000)
+                    if currentFrontmostPID() != geminiPID {
+                        return
+                    }
+                } else {
+                    return
+                }
             }
             let prevEl = AXUIElementCreateApplication(prevPID)
             _ = AXUIElementSetAttributeValue(prevEl, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            var targetWin: CFTypeRef?
+            if AXUIElementCopyAttributeValue(prevEl, kAXFocusedWindowAttribute as CFString, &targetWin) != .success {
+                _ = AXUIElementCopyAttributeValue(prevEl, kAXMainWindowAttribute as CFString, &targetWin)
+            }
+            if let winObj = targetWin {
+                _ = AXUIElementPerformAction(winObj as! AXUIElement, kAXRaiseAction as CFString)
+            }
             if #available(macOS 14.0, *) {
                 _ = prevApp.activate()
+                if attempt >= 1, let appURL = prevApp.bundleURL {
+                    let cfg = NSWorkspace.OpenConfiguration()
+                    cfg.activates = true
+                    cfg.createsNewApplicationInstance = false
+                    NSWorkspace.shared.openApplication(at: appURL, configuration: cfg, completionHandler: nil)
+                }
             } else {
                 _ = prevApp.activate(options: [.activateIgnoringOtherApps])
             }
-            if attempt == 0 {
-                usleep(60_000)
-            }
+            usleep(80_000)
         }
     }
 }
@@ -1105,7 +1125,25 @@ do {
         }
         let sendElapsedMs = sendRes["elapsedMs"] as? Int ?? 0
         let turnsBefore = sendRes["turnsBefore"] as? Int ?? 0
-        var trackTitle = (sendRes["taskTitle"] as? String) ?? task
+        // For new tasks, Gemini.app initially shows "新对话" or a truncated prefix of the user prompt
+        // before renaming the window to the AI-generated title 1-5s later. Avoid locking onto a
+        // transient placeholder/prompt-prefix title that would fail sidebar lookup on the next poll.
+        func isTransientTitle(_ title: String, message: String) -> Bool {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == "新对话" || trimmed.localizedCaseInsensitiveCompare("New chat") == .orderedSame {
+                return true
+            }
+            let cleanTitle = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "….")).trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanMsg = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanTitle.isEmpty && cleanMsg.hasPrefix(cleanTitle) && cleanMsg.count > cleanTitle.count {
+                return true
+            }
+            return false
+        }
+        var trackTitle: String? = isNew ? nil : ((sendRes["taskTitle"] as? String) ?? task)
+        if !isNew, let t = trackTitle, isTransientTitle(t, message: msg) {
+            trackTitle = task
+        }
         // Each Q&A adds 1 user turn + 1 assistant turn (= +2 turns)
         let minTurns = turnsBefore + 2
 
@@ -1124,7 +1162,7 @@ do {
                 lock.release()
                 throw error
             }
-            if let updatedTitle = res["taskTitle"] as? String, !updatedTitle.isEmpty, updatedTitle != "新对话", updatedTitle.localizedCaseInsensitiveCompare("New chat") != .orderedSame {
+            if let updatedTitle = res["taskTitle"] as? String, !isTransientTitle(updatedTitle, message: msg) {
                 trackTitle = updatedTitle
             }
             res["sendElapsedMs"] = sendElapsedMs
